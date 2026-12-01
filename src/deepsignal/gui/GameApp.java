@@ -21,6 +21,7 @@ public final class GameApp {
     private static MainWindow window;
     private static Settings settings;
     private static float startupScale = 1f;
+    private static String startupRenderer = "standard";
 
     public static void launch() {
         settings = Settings.load();
@@ -30,6 +31,12 @@ public final class GameApp {
             System.setProperty("sun.java2d.uiScale", String.valueOf(startupScale));
         }
         System.setProperty("awt.useSystemAAFontSettings", "on");
+        // drawing pipeline (also must be chosen before AWT starts); a -Dsun.java2d.* on the command line wins
+        startupRenderer = settings.renderer;
+        if (System.getProperty("sun.java2d.opengl") == null && System.getProperty("sun.java2d.xrender") == null) {
+            if (settings.renderer.equals("opengl")) System.setProperty("sun.java2d.opengl", "true");
+            if (settings.renderer.equals("software")) System.setProperty("sun.java2d.xrender", "false");
+        }
         SwingUtilities.invokeLater(() -> {
             Theme.apply(settings);
             Theme.install();
@@ -41,6 +48,10 @@ public final class GameApp {
             window = new MainWindow(settings, startupScale, MainWindow.CONTROL, null, GameApp::rebuild);
             frame.setContentPane(window);
             window.layoutDividers(frame.getWidth(), frame.getHeight());
+            frame.addWindowListener(new WindowAdapter() {
+                @Override
+                public void windowClosed(WindowEvent e) { window.dispose(); }
+            });
             frame.addWindowListener(new WindowAdapter() {
                 @Override
                 public void windowActivated(WindowEvent e) { window.game().windowActivated(); }
@@ -57,6 +68,7 @@ public final class GameApp {
     private static void rebuild(String tab) {
         String mission = window.currentMissionKey();
         window.saveAll();
+        window.dispose();
         Theme.apply(settings);
         Theme.install();
         window = new MainWindow(settings, startupScale, tab, mission, GameApp::rebuild);

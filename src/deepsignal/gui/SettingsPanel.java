@@ -84,6 +84,26 @@ final class SettingsPanel extends JPanel {
         col.add(row("Scale", scaleNote, scales, null));
 
         col.add(Box.createVerticalStrut(Theme.si(16)));
+        col.add(section("GRAPHICS"));
+        JPanel pipes = flow();
+        String[][] modes = {{"standard", "Standard"}, {"opengl", "OpenGL"}, {"software", "Software"}};
+        for (String[] m : modes) {
+            TabButton b = new TabButton(m[1], Theme.UI_BOLD);
+            b.setSelectedTab(settings.renderer.equals(m[0]));
+            b.addActionListener(e -> {
+                settings.renderer = m[0];
+                settings.save();
+                onApply.run();
+            });
+            pipes.add(b);
+        }
+        String active = System.getProperty("sun.java2d.opengl") != null ? "OpenGL"
+                : "false".equals(System.getProperty("sun.java2d.xrender")) ? "Software" : "Standard";
+        String pipeNote = "If the game (or your whole system) lags, try OpenGL; if OpenGL shows a blank or glitchy window, "
+                + "use Software. Takes effect after a restart. Running now: " + active + ".";
+        col.add(row("Rendering", pipeNote, pipes, null));
+
+        col.add(Box.createVerticalStrut(Theme.si(16)));
         col.add(section("COLOURS"));
         JPanel themes = flow();
         for (Map.Entry<String, int[]> e : Theme.PALETTES.entrySet())
@@ -126,6 +146,7 @@ final class SettingsPanel extends JPanel {
             settings.uiFamily = d.uiFamily;
             settings.codeFamily = d.codeFamily;
             settings.hudFamily = d.hudFamily;
+            settings.renderer = d.renderer;
             apply();
         });
         JPanel resetRow = flow();

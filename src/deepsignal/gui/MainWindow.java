@@ -135,4 +135,10 @@ final class MainWindow extends JPanel implements GameScreen.Host {
     void layoutDividers(int width, int height) { game.layoutDividers(width, height); }
 
     void saveAll() { game.windowClosing(); }
+
+    /** This window is being replaced (Settings rebuild): stop its timers so they don't keep running. */
+    void dispose() {
+        game.dispose();
+        lab.dispose();
+    }
 }

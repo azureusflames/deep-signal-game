@@ -65,6 +65,19 @@ final class WorldView extends JComponent {
     private int hoverX = -1, hoverY = -1;
     private BufferedImage nightLayer;
     private long celebrateAt, shakeAt;
+    private final Timer timer;
+    private int idleTicks;
+    private int lastHoverTile = -1;
+
+    /**
+     * Background + terrain for the current tick, drawn once and reused every frame. Drawing ~500
+     * tiles and fog squares per frame is slow on some Java2D pipelines (XRender on Linux), so
+     * frames only blit this image and draw the few animated things on top.
+     */
+    private BufferedImage base;
+    private Object baseKey;
+    /** Tiles with animated props (samples, beacon, anomaly, source, geysers) in the cached tick. */
+    private final java.util.List<int[]> animated = new java.util.ArrayList<>();
 
     // layout of the current paint
     private int tile, ox, oy;
@@ -72,18 +85,26 @@ final class WorldView extends JComponent {
     WorldView() {
         setOpaque(true);
         setBackground(Theme.BG);
-        Timer timer = new Timer(16, e -> tick());
+        timer = new Timer(16, e -> tick());
         timer.start();
         MouseAdapter mouse = new MouseAdapter() {
             @Override
             public void mouseMoved(MouseEvent e) {
                 hoverX = e.getX();
                 hoverY = e.getY();
+                int[] t = world == null ? null : hoverTile();
+                int key = t == null ? -1 : t[1] * 10000 + t[0];
+                if (key != lastHoverTile) {          // repaint right away when the hovered tile changes
+                    lastHoverTile = key;
+                    repaint();
+                }
             }
 
             @Override
             public void mouseExited(MouseEvent e) {
                 hoverX = hoverY = -1;
+                lastHoverTile = -1;
+                repaint();
             }
         };
         addMouseMotionListener(mouse);
@@ -94,8 +115,15 @@ final class WorldView extends JComponent {
 
     void setListener(Listener l) { listener = l; }
 
+    /** Forget the cached terrain (benchmarks; also safe to call any time). */
+    void dropCache() { baseKey = null; }
+
+    /** Stops the animation timer (the window is closing or being rebuilt). */
+    void dispose() { timer.stop(); }
+
     void showPreview(World w) {
         world = w;
+        repaint();
         frames = w.frames();
         t = 0;
         playing = false;
@@ -108,6 +136,7 @@ final class WorldView extends JComponent {
 
     void play(World w, boolean withSignalIntro) {
         world = w;
+        repaint();
         frames = w.frames();
         t = 0;
         preview = false;
@@ -126,6 +155,7 @@ final class WorldView extends JComponent {
             finishedFired = false;
         }
         playing = !playing;
+        repaint();
     }
 
     void pause() { playing = false; }
@@ -152,10 +182,16 @@ final class WorldView extends JComponent {
     void setSpeed(double ticksPerSecond) { speed = ticksPerSecond; }
 
     /** Confetti burst (mission success). */
-    void celebrate() { celebrateAt = System.currentTimeMillis(); }
+    void celebrate() {
+        celebrateAt = System.currentTimeMillis();
+        repaint();
+    }
 
     /** Screen shake (mission failure). */
-    void shake() { shakeAt = System.currentTimeMillis(); }
+    void shake() {
+        shakeAt = System.currentTimeMillis();
+        repaint();
+    }
 
     int frameIndex() { return (int) Math.floor(t); }
 
@@ -180,7 +216,14 @@ final class WorldView extends JComponent {
                 fireFrame();
             }
         }
-        if (isShowing()) repaint();
+        if (!isShowing()) return;
+        long nowMs = System.currentTimeMillis();
+        boolean busy = playing || acquiring > 0 || nowMs - celebrateAt < 2700 || nowMs - shakeAt < 600;
+        // 60 fps while something moves; otherwise ~12 fps for the gentle idle animations (pulses, steam)
+        if (busy || ++idleTicks >= 5) {
+            idleTicks = 0;
+            repaint();
+        }
     }
 
     private void fireFrame() {
@@ -226,10 +269,6 @@ final class WorldView extends JComponent {
         ok = Math.max(0.8, Math.min(Theme.scale(), getWidth() / (double) Math.max(400, hudNeeded)));
         vw = (int) (getWidth() / ok);
         vh = (int) (getHeight() / ok);
-        g.setPaint(new GradientPaint(0, 0, Theme.mix(Theme.BG, java.awt.Color.WHITE, 0.02), 0, getHeight(), Theme.mix(Theme.BG, java.awt.Color.BLACK, 0.3)));
-        g.fillRect(0, 0, getWidth(), getHeight());
-        paintStars(g);
-        if (world != null && world.level().planet == Level.Planet.EUROPA) paintJupiter(g);
         long sinceShake = System.currentTimeMillis() - shakeAt;
         if (sinceShake < 500) {
             double k = 1 - sinceShake / 500.0;
@@ -237,6 +276,7 @@ final class WorldView extends JComponent {
         }
 
         if (world == null) {
+            paintBackground(g);
             centerText(g, "DEEP SIGNAL", getHeight() / 2 - 10, Theme.F_TITLE.deriveFont(28f), Theme.ACCENT);
             centerText(g, "Pick a mission in the Missions tab", getHeight() / 2 + 22, Theme.F_UI, Theme.TEXT_DIM);
             g.dispose();
@@ -251,7 +291,8 @@ final class WorldView extends JComponent {
 
         layoutMap();
         TileArt.ensure(tile, world.level().planet);
-        paintTerrain(g, f);
+        g.drawImage(baseFor(i, f), 0, 0, null);
+        paintAnimatedTiles(g, f);
         paintTargets(g);
         paintTrail(g, i, f, next, frac);
 
@@ -319,6 +360,7 @@ final class WorldView extends JComponent {
         if (since > 2600) return;
         double t = since / 1000.0;
         Random r = new Random(11);
+        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_OFF);
         Color[] colors = {Theme.ACCENT, Theme.ACCENT_2, Theme.GOOD, Theme.WARN, Theme.ANOMALY, Color.WHITE};
         for (int k = 0; k < 140; k++) {
             double ang = -Math.PI / 2 + (r.nextDouble() - 0.5) * 2.2, v = 260 + r.nextDouble() * 380;
@@ -332,6 +374,7 @@ final class WorldView extends JComponent {
             g.fillRect(-4, -2, 8, 4);
             g.setTransform(old);
         }
+        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
     }
 
     private void layoutMap() {
@@ -355,23 +398,46 @@ final class WorldView extends JComponent {
         }
     }
 
+    private void paintBackground(Graphics2D g) {
+        g.setPaint(new GradientPaint(0, 0, Theme.mix(Theme.BG, java.awt.Color.WHITE, 0.02), 0, getHeight(), Theme.mix(Theme.BG, java.awt.Color.BLACK, 0.3)));
+        g.fillRect(0, 0, getWidth(), getHeight());
+        paintStars(g);
+        if (world != null && world.level().planet == Level.Planet.EUROPA) paintJupiter(g);
+    }
+
+    /** The background and this tick's terrain, rebuilt only when something it shows changes. */
+    private BufferedImage baseFor(int index, Frame f) {
+        java.util.List<Object> key = java.util.List.of(getWidth(), getHeight(), System.identityHashCode(frames), index, tile,
+                world.level().planet, Theme.BG.getRGB(), hudPx());
+        if (base != null && key.equals(baseKey)) return base;
+        if (base == null || base.getWidth() != getWidth() || base.getHeight() != getHeight())
+            base = new BufferedImage(Math.max(1, getWidth()), Math.max(1, getHeight()), BufferedImage.TYPE_INT_RGB);
+        Graphics2D g = base.createGraphics();
+        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+        paintBackground(g);
+        paintTerrain(g, f);
+        g.dispose();
+        baseKey = key;
+        return base;
+    }
+
+    /** Static terrain (sprites, fog, frame), drawn into the cached base image. */
     private void paintTerrain(Graphics2D g, Frame f) {
-        // map frame
         g.setColor(new Color(0, 0, 0, 120));
         g.fillRoundRect(ox - 6, oy - 6, tile * world.width() + 12, tile * world.height() + 12, 12, 12);
-        double time = seconds();
+        animated.clear();
+        Color fog = new Color(12, 8, 14, 165);
         for (int y = 0; y < world.height(); y++) {
             for (int x = 0; x < world.width(); x++) {
                 Tile tt = f.grid()[y][x];
                 int px = ox + x * tile, py = oy + y * tile;
                 g.drawImage(TileArt.sprite(tt, x, y), px, py, null);
-                if (tt == Tile.SAMPLE) paintSample(g, px, py, time + x * 0.7 + y * 1.3);
-                if (tt == Tile.BEACON) paintBeacon(g, px, py, time);
-                if (tt == Tile.ANOMALY && f.seen()[y][x]) paintAnomaly(g, px, py, time);
-                if (tt == Tile.SOURCE && f.seen()[y][x]) paintSource(g, px, py, time);
-                if (tt == Tile.GEYSER && f.erupting()) paintSteam(g, px, py, time + x * 0.37 + y * 0.71);
-                if (!f.seen()[y][x] && tt != Tile.BEACON && tt != Tile.GEYSER) {
-                    g.setColor(new Color(12, 8, 14, 165));      // fog: orbital imagery only
+                boolean seen = f.seen()[y][x];
+                boolean prop = tt == Tile.SAMPLE || tt == Tile.BEACON || (tt == Tile.ANOMALY && seen)
+                        || (tt == Tile.SOURCE && seen) || (tt == Tile.GEYSER && f.erupting());
+                if (prop) animated.add(new int[]{x, y});
+                if (!seen && tt != Tile.BEACON && tt != Tile.GEYSER) {
+                    g.setColor(fog);      // fog: orbital imagery only
                     g.fillRect(px, py, tile, tile);
                 }
             }
@@ -379,6 +445,28 @@ final class WorldView extends JComponent {
         g.setColor(new Color(255, 140, 80, 60));
         g.setStroke(new BasicStroke(1.5f));
         g.drawRoundRect(ox - 2, oy - 2, tile * world.width() + 4, tile * world.height() + 4, 8, 8);
+    }
+
+    /** The few tiles that animate every frame, drawn over the cached terrain (and re-fogged if unseen). */
+    private void paintAnimatedTiles(Graphics2D g, Frame f) {
+        double time = seconds();
+        Color fog = new Color(12, 8, 14, 165);
+        for (int[] a : animated) {
+            int x = a[0], y = a[1], px = ox + x * tile, py = oy + y * tile;
+            Tile tt = f.grid()[y][x];
+            if (tt == Tile.SAMPLE) paintSample(g, px, py, time + x * 0.7 + y * 1.3);
+            if (tt == Tile.BEACON) paintBeacon(g, px, py, time);
+            if (tt == Tile.ANOMALY) paintAnomaly(g, px, py, time);
+            if (tt == Tile.SOURCE) paintSource(g, px, py, time);
+            if (tt == Tile.GEYSER) paintSteam(g, px, py, time + x * 0.37 + y * 0.71);
+            if (!f.seen()[y][x] && tt != Tile.BEACON && tt != Tile.GEYSER) {
+                Object aa = g.getRenderingHint(RenderingHints.KEY_ANTIALIASING);
+                g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_OFF);
+                g.setColor(fog);
+                g.fillRect(px, py, tile, tile);
+                g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, aa);
+            }
+        }
     }
 
     private void paintSample(Graphics2D g, int px, int py, double time) {
@@ -656,12 +744,14 @@ final class WorldView extends JComponent {
             double time = seconds();
             Random r = new Random(3);
             g.setStroke(new BasicStroke(1.2f));
+            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_OFF);
             for (int k = 0; k < 160; k++) {
                 double sx = (r.nextDouble() * mw + time * (180 + r.nextDouble() * 120)) % mw;
                 double sy = (r.nextDouble() * mh + time * 30) % mh;
                 g.setColor(new Color(230, 170, 110, 60 + r.nextInt(90)));
                 g.draw(new java.awt.geom.Line2D.Double(ox + sx, oy + sy, ox + sx - 9, oy + sy - 2));
             }
+            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
             g.setClip(oldClip);
         }
     }

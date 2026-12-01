@@ -458,6 +458,9 @@ final class GameScreen extends JPanel {
         }
     }
 
+    /** Stops background timers; called when Settings rebuilds the window or the game closes. */
+    void dispose() { view.dispose(); }
+
     void windowClosing() {
         if (editor.isDirty()) saveQuietly();
     }

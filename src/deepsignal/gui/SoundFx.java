@@ -22,7 +22,27 @@ final class SoundFx {
 
     private SoundFx() {}
 
-    static void setEnabled(boolean on) { enabled = on; }
+    /** Turning sound off also closes the audio clips, so no audio device or threads stay open. */
+    static void setEnabled(boolean on) {
+        enabled = on;
+        if (!on) closeAll();
+    }
+
+    private static synchronized void closeAll() {
+        for (Clip[] voices : CLIPS.values()) {
+            if (voices == null) continue;
+            for (Clip c : voices) {
+                try {
+                    c.stop();
+                    c.close();
+                } catch (Throwable ignored) {
+                    // already gone
+                }
+            }
+        }
+        CLIPS.clear();
+        NEXT.clear();
+    }
 
     static boolean enabled() { return enabled; }
 

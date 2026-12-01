@@ -23,6 +23,8 @@ final class Settings {
     boolean sound = true;
     /** Chosen font families; empty means "automatic" (the preference lists in Theme). */
     String uiFamily = "", codeFamily = "", hudFamily = "";
+    /** Java2D pipeline: "standard", "opengl" or "software". Applied at startup. */
+    String renderer = "standard";
 
     static Settings load() {
         Settings s = new Settings();
@@ -43,6 +45,7 @@ final class Settings {
         s.uiFamily = p.getProperty("uiFamily", "");
         s.codeFamily = p.getProperty("codeFamily", "");
         s.hudFamily = p.getProperty("hudFamily", "");
+        s.renderer = p.getProperty("renderer", "standard");
         return s;
     }
 
@@ -66,6 +69,7 @@ final class Settings {
         p.setProperty("uiFamily", uiFamily);
         p.setProperty("codeFamily", codeFamily);
         p.setProperty("hudFamily", hudFamily);
+        p.setProperty("renderer", renderer);
         try {
             Files.createDirectories(FILE.getParent());
             try (Writer w = Files.newBufferedWriter(FILE)) {

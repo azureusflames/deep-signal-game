@@ -47,6 +47,10 @@ final class ResearchPanel extends JPanel {
     private final FlatButton buyButton = new FlatButton("RESEARCH", Theme.ACCENT);
     private Research.Node selected, hovered;
     private final Map<String, Long> purchasedAt = new HashMap<>();
+    private Timer pulse;
+
+    /** Stops the pulse animation (the window is closing or being rebuilt). */
+    void dispose() { if (pulse != null) pulse.stop(); }
 
     static void show(Window owner, Progress progress, Runnable onPurchase) {
         JDialog d = new JDialog(owner, "R&D Lab", JDialog.ModalityType.APPLICATION_MODAL);
@@ -100,7 +104,9 @@ final class ResearchPanel extends JPanel {
         if (selected == null) selected = Research.ALL.get(0);
         refreshDetail();
 
-        Timer pulse = new Timer(33, e -> tree.repaint());
+        pulse = new Timer(50, e -> {            // pulses affordable cards; only while the lab is on screen
+            if (tree.isShowing()) tree.repaint();
+        });
         pulse.start();
     }
 
